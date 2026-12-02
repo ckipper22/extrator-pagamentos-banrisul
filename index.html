@@ -1192,6 +1192,103 @@
                     formatCurrency(totalPago)
                 ]],
                 theme: 'striped',
+                showFoot: 'lastPage',
+                styles: {
+                    fontSize: 7,
+                    cellPadding: 2.2,
+                    textColor: [30, 41, 59],
+                    overflow: 'linebreak'
+                },
+                headStyles: {
+                    fillColor: [30, 58, 138],
+                    textColor: [255, 255, 255],
+                    fontStyle: 'bold',
+                    halign: 'left'
+                },
+                footStyles: {
+                    fillColor: [241, 245, 249],
+                    textColor: [15, 23, 42],
+                    fontStyle: 'bold'
+                },
+                columnStyles: {
+                    0: { cellWidth: 9, halign: 'center' },
+                    1: { cellWidth: 18 },
+                    2: { cellWidth: 18 },
+                    3: { cellWidth: 'auto' },
+                    4: { cellWidth: 21 },
+                    5: { cellWidth: 22, halign: 'right' },
+                    6: { cellWidth: 21, halign: 'right' },
+                    7: { cellWidth: 23, halign: 'right', fontStyle: 'bold' }
+                },
+                didParseCell: function(data) {
+                    // Alinha cabeçalhos numéricos à direita
+                    if ((data.section === 'head' || data.section === 'foot') && [5, 6, 7].includes(data.column.index)) {
+                        data.cell.styles.halign = 'right';
+                    }
+                    // Colore descontos em verde e juros em âmbar
+                    if (data.section === 'body' && data.column.index === 6) {
+                        const val = String(data.cell.raw);
+                        if (val.startsWith('-')) data.cell.styles.textColor = [4, 120, 87];
+                        else if (val.startsWith('+')) data.cell.styles.textColor = [180, 83, 9];
+                    }
+                }
+            });
+
+            // ===== Resumo Consolidado por Credor (mesmo agrupamento da tela) =====
+            const grouped = {};
+            filteredTransactions.forEach(item => {
+                if (!grouped[item.credor]) grouped[item.credor] = { count: 0, original: 0, desconto: 0, juros: 0, total: 0 };
+                const g = grouped[item.credor];
+                g.count += 1;
+                g.original += item.valorOriginal;
+                g.desconto += item.desconto;
+                g.juros += item.juros;
+                g.total += item.valor;
+            });
+            const sortedCreditors = Object.entries(grouped).sort((a, b) => b[1].total - a[1].total);
+            const netText = (desc, jur) => {
+                const net = Math.round((desc - jur) * 100) / 100;
+                if (net > 0) return `-${formatCurrency(net)}`;
+                if (net < 0) return `+${formatCurrency(Math.abs(net))}`;
+                return '—';
+            };
+
+            const pageHeight = doc.internal.pageSize.getHeight();
+            let summaryY = doc.lastAutoTable.finalY + 12;
+            // Altura estimada do resumo (~7mm por linha + cabeçalho/rodapé). Se ele cabe inteiro
+            // numa página mas não no espaço que sobrou, começa numa página nova (sem linhas soltas).
+            const summaryHeight = (sortedCreditors.length + 2) * 7 + 8;
+            const fitsOnePage = summaryHeight < pageHeight - 35;
+            if (summaryY > pageHeight - 40 || (fitsOnePage && summaryY + summaryHeight > pageHeight - 15)) {
+                doc.addPage();
+                summaryY = 20;
+            }
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(11);
+            doc.setTextColor(30, 58, 138);
+            doc.text(`Resumo Consolidado por Credor (${sortedCreditors.length} credores)`, 14, summaryY);
+
+            doc.autoTable({
+                startY: summaryY + 4,
+                head: [['#', 'Credor / Favorecido', 'Qtd.', 'Original', 'Desc./Juros', 'Total Pago', '% Total']],
+                body: sortedCreditors.map(([credor, g], idx) => [
+                    idx + 1,
+                    credor,
+                    g.count,
+                    formatCurrency(g.original),
+                    netText(g.desconto, g.juros),
+                    formatCurrency(g.total),
+                    totalPago > 0 ? `${(g.total / totalPago * 100).toFixed(1).replace('.', ',')}%` : '—'
+                ]),
+                foot: [[
+                    '', 'TOTAL GERAL', filteredTransactions.length,
+                    formatCurrency(totalOriginal),
+                    netText(totalDesconto, totalJuros),
+                    formatCurrency(totalPago),
+                    '100%'
+                ]],
+                theme: 'striped',
+                showFoot: 'lastPage',
                 styles: {
                     fontSize: 7.5,
                     cellPadding: 2.2,
@@ -1211,38 +1308,40 @@
                 },
                 columnStyles: {
                     0: { cellWidth: 8, halign: 'center' },
-                    1: { cellWidth: 17 },
-                    2: { cellWidth: 17 },
-                    3: { cellWidth: 'auto' },
-                    4: { cellWidth: 20 },
-                    5: { cellWidth: 21, halign: 'right' },
-                    6: { cellWidth: 20, halign: 'right' },
-                    7: { cellWidth: 22, halign: 'right', fontStyle: 'bold' }
+                    1: { cellWidth: 'auto' },
+                    2: { cellWidth: 12, halign: 'center' },
+                    3: { cellWidth: 24, halign: 'right' },
+                    4: { cellWidth: 22, halign: 'right' },
+                    5: { cellWidth: 25, halign: 'right', fontStyle: 'bold' },
+                    6: { cellWidth: 16, halign: 'right' }
                 },
                 didParseCell: function(data) {
-                    // Alinha cabeçalhos numéricos à direita
-                    if ((data.section === 'head' || data.section === 'foot') && [5, 6, 7].includes(data.column.index)) {
-                        data.cell.styles.halign = 'right';
+                    if (data.section === 'head' || data.section === 'foot') {
+                        if ([3, 4, 5, 6].includes(data.column.index)) data.cell.styles.halign = 'right';
+                        if (data.column.index === 2) data.cell.styles.halign = 'center';
                     }
-                    // Colore descontos em verde e juros em âmbar
-                    if (data.section === 'body' && data.column.index === 6) {
+                    if (data.column.index === 4 && data.section !== 'head') {
                         const val = String(data.cell.raw);
                         if (val.startsWith('-')) data.cell.styles.textColor = [4, 120, 87];
                         else if (val.startsWith('+')) data.cell.styles.textColor = [180, 83, 9];
                     }
-                },
-                didDrawPage: function(data) {
-                    const pageCount = doc.internal.getNumberOfPages();
-                    doc.setFontSize(8);
-                    doc.setTextColor(148, 163, 184);
-                    doc.text(
-                        `Página ${data.pageNumber} de ${pageCount}`,
-                        doc.internal.pageSize.getWidth() - 14,
-                        doc.internal.pageSize.getHeight() - 8,
-                        { align: 'right' }
-                    );
                 }
             });
+
+            // Numeração das páginas no final (assim o "de N" sai correto em todas)
+            const pageCount = doc.internal.getNumberOfPages();
+            for (let p = 1; p <= pageCount; p++) {
+                doc.setPage(p);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(8);
+                doc.setTextColor(148, 163, 184);
+                doc.text(
+                    `Página ${p} de ${pageCount}`,
+                    doc.internal.pageSize.getWidth() - 14,
+                    pageHeight - 8,
+                    { align: 'right' }
+                );
+            }
 
             const today = new Date().toISOString().slice(0, 10);
             doc.save(`Relatorio_Pagamentos_Banrisul_${today}.pdf`);
