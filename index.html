@@ -224,6 +224,12 @@
                                         <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
                                     </div>
                                 </th>
+                                <th class="py-3.5 px-4 cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('vencimento')" title="Calculado pelo fator de vencimento da linha digitável (boletos bancários)">
+                                    <div class="flex items-center gap-1">
+                                        Vencimento
+                                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
+                                    </div>
+                                </th>
                                 <th class="py-3.5 px-4 cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('credor')">
                                     <div class="flex items-center gap-1">
                                         Credor / Favorecido
@@ -255,7 +261,7 @@
                         </tbody>
                         <tfoot class="bg-slate-50 border-t-2 border-slate-200 font-semibold text-slate-800">
                             <tr>
-                                <td colspan="3" class="py-3.5 px-4 text-right text-xs uppercase tracking-wider text-slate-500">
+                                <td colspan="4" class="py-3.5 px-4 text-right text-xs uppercase tracking-wider text-slate-500">
                                     Total Filtrado (<span id="footerCount">0</span> títulos):
                                 </td>
                                 <td id="footerOriginal" class="py-3.5 px-4 text-right text-sm font-bold text-slate-700 font-mono">
@@ -408,6 +414,7 @@
                     const file = pdfFiles[fIndex];
                     const arrayBuffer = await file.arrayBuffer();
                     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    let lastOfFile = null;
                     
                     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
                         const progress = Math.round(((fIndex + (pageNum / pdf.numPages)) / pdfFiles.length) * 90);
@@ -418,6 +425,15 @@
                         
                         // Parseamento geométrico dos itens de texto da página
                         const pageTransactions = parseBanrisulPage(textContent.items, file.name);
+
+                        // Lançamento cortado na quebra de página: o complemento ficou no topo desta página
+                        const last = lastOfFile;
+                        if (pageTransactions.orphanComplement && last && last.semComplemento) {
+                            applyComplement(last, pageTransactions.orphanComplement);
+                            if (last.codigoBarras) last.vencimento = extractDueDateFromBarcode(last.codigoBarras, last.data);
+                        }
+                        if (pageTransactions.length > 0) lastOfFile = pageTransactions[pageTransactions.length - 1];
+
                         extractedItems = extractedItems.concat(pageTransactions);
                     }
                 }
@@ -557,52 +573,32 @@
                     else if (currentLine.text.includes('FGTS')) operacao = 'FGTS';
                     else if (currentLine.text.includes('DARF')) operacao = 'DARF';
 
-                    // A linha imediatamente abaixo (i + 1) é a linha de Complemento: "CREDOR - CÓDIGO DE BARRAS"
-                    let credor = 'Credor não identificado';
-                    let compY = currentLine.y;
-                    let codigoBarras = '';
-                    let valorOriginal = valorFloat;
-                    let desconto = 0;
-                    let juros = 0;
+                    const tx = {
+                        data: 'Data n/d',
+                        vencimento: '',
+                        credor: 'Credor não identificado',
+                        valorOriginal: valorFloat,
+                        desconto: 0,
+                        juros: 0,
+                        valor: valorFloat,
+                        operacao: operacao,
+                        nsu: nsu,
+                        codigoBarras: '',
+                        arquivo: fileName,
+                        semComplemento: true
+                    };
 
+                    // A linha imediatamente abaixo (i + 1) é a linha de Complemento: "CREDOR - CÓDIGO DE BARRAS".
+                    // Se o lançamento é o último da página, o complemento vai para o topo da página seguinte
+                    // (tratado em handleFiles via orphanComplement).
+                    let compY = currentLine.y;
                     if (i + 1 < textLines.length) {
                         const nextLine = textLines[i + 1];
-                        // Garante que a próxima linha não seja outro lançamento (não começa com NSU de 11 dígitos)
-                        if (!/^\d{11}\b/.test(nextLine.text) && !nextLine.text.startsWith('http') && !nextLine.text.startsWith('Situação')) {
+                        if (!headerRowRegex.test(nextLine.text) && !/^\d{11}\b/.test(nextLine.text) &&
+                            !nextLine.text.startsWith('http') && !nextLine.text.startsWith('Situação') &&
+                            !/^Efetuados\b/i.test(nextLine.text)) {
                             compY = nextLine.y;
-                            
-                            // Extrai tudo que vem ANTES do hífen seguido de código de barras (ou antes de sequência numérica longa)
-                            let rawComp = nextLine.text;
-                            
-                            // Captura a sequência numérica da linha digitável / código de barras (44 a 48 dígitos)
-                            const barcodeMatch = rawComp.match(/(\d{44,48})/);
-                            if (barcodeMatch) {
-                                codigoBarras = barcodeMatch[1];
-                                const parsedOriginal = extractOriginalValueFromBarcode(codigoBarras);
-                                if (parsedOriginal !== null && parsedOriginal > 0) {
-                                    valorOriginal = parsedOriginal;
-                                    // Calcula diferença arredondando para 2 casas decimais para evitar imprecisão de ponto flutuante
-                                    const diff = Math.round((valorOriginal - valorFloat) * 100) / 100;
-                                    if (diff > 0) {
-                                        desconto = diff;
-                                    } else if (diff < 0) {
-                                        juros = Math.abs(diff);
-                                    }
-                                }
-                            }
-
-                            // Caso padrão da imagem: "GRUPO SC - 2379312909225..." ou "GRUPO SC 2379312909225..."
-                            const beforeBarcode = rawComp.split(/\s*-\s*\d{15,}|\s+\d{15,}/)[0];
-                            
-                            let cleanedCredor = beforeBarcode
-                                .replace(/\b0758-\d{2}\.\d{6}\.\d-\d\b/g, '')
-                                .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
-                                .replace(/\s{2,}/g, ' ')
-                                .trim();
-
-                            if (cleanedCredor.length >= 2) {
-                                credor = cleanedCredor;
-                            }
+                            applyComplement(tx, nextLine.text);
                         }
                     }
 
@@ -620,23 +616,57 @@
                             closestDate = d.text;
                         }
                     }
+                    if (closestDate) tx.data = closestDate;
 
-                    transactions.push({
-                        data: closestDate || 'Data n/d',
-                        credor: credor,
-                        valorOriginal: valorOriginal,
-                        desconto: desconto,
-                        juros: juros,
-                        valor: valorFloat,
-                        operacao: operacao,
-                        nsu: nsu,
-                        codigoBarras: codigoBarras,
-                        arquivo: fileName
-                    });
+                    // Vencimento pelo fator de vencimento (só boletos bancários; guias de arrecadação não trazem)
+                    if (tx.codigoBarras) tx.vencimento = extractDueDateFromBarcode(tx.codigoBarras, tx.data);
+
+                    transactions.push(tx);
+                }
+            }
+
+            // Complemento "órfão": linha com credor + código de barras no topo da página,
+            // antes do primeiro lançamento (pertence ao último lançamento da página anterior)
+            for (const line of textLines) {
+                if (headerRowRegex.test(line.text)) break;
+                if (/\d{44,48}/.test(line.text) || /\s-\s*\d{15,}/.test(line.text)) {
+                    transactions.orphanComplement = line.text;
+                    break;
                 }
             }
 
             return transactions;
+        }
+
+        /**
+         * Preenche credor, código de barras, valor original e desconto/juros a partir
+         * do texto do Complemento ("CREDOR - LINHA DIGITÁVEL").
+         */
+        function applyComplement(tx, rawComp) {
+            tx.semComplemento = false;
+
+            // Captura a sequência numérica da linha digitável / código de barras (44 a 48 dígitos)
+            const barcodeMatch = rawComp.match(/(\d{44,48})/);
+            if (barcodeMatch) {
+                tx.codigoBarras = barcodeMatch[1];
+                const parsedOriginal = extractOriginalValueFromBarcode(tx.codigoBarras);
+                if (parsedOriginal !== null && parsedOriginal > 0) {
+                    tx.valorOriginal = parsedOriginal;
+                    // Diferença arredondada para 2 casas para evitar imprecisão de ponto flutuante
+                    const diff = Math.round((parsedOriginal - tx.valor) * 100) / 100;
+                    tx.desconto = diff > 0 ? diff : 0;
+                    tx.juros = diff < 0 ? Math.abs(diff) : 0;
+                }
+            }
+
+            // "GRUPO SC - 2379312909225..." ou "GRUPO SC 2379312909225..."
+            const beforeBarcode = rawComp.split(/\s*-\s*\d{15,}|\s+\d{15,}/)[0];
+            const cleanedCredor = beforeBarcode
+                .replace(/\b0758-\d{2}\.\d{6}\.\d-\d\b/g, '')
+                .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim();
+            if (cleanedCredor.length >= 2) tx.credor = cleanedCredor;
         }
 
         /**
@@ -672,6 +702,88 @@
             }
 
             return null;
+        }
+
+        /**
+         * Decodifica a Data de Vencimento pelo "fator de vencimento" (regra Febraban).
+         * - Linha digitável de 47 dígitos: fator nas posições 34 a 37 (campo 5, antes do valor).
+         * - Código de barras de 44 dígitos: fator nas posições 6 a 9.
+         * O fator conta dias a partir de 07/10/1997 e chegou a 9999 em 21/02/2025;
+         * desde 22/02/2025 recomeçou em 1000 (ciclos de 9000 dias). Como o mesmo fator
+         * pode indicar datas em ciclos diferentes, escolhemos a data mais próxima do pagamento.
+         * Fator 0000 = boleto sem vencimento. Guias de arrecadação (começam com 8) não têm fator.
+         */
+        function extractDueDateFromBarcode(digits, payDateStr) {
+            let fator = null;
+            if (digits.length === 47 && !digits.startsWith('8')) fator = parseInt(digits.slice(33, 37), 10);
+            else if (digits.length === 44 && !digits.startsWith('8')) fator = parseInt(digits.slice(5, 9), 10);
+            if (!fator || isNaN(fator)) return '';
+
+            const DAY = 86400000;
+            const ref = parseBRDate(payDateStr) || new Date();
+            const candidates = [Date.UTC(1997, 9, 7) + fator * DAY];
+            if (fator >= 1000) {
+                for (let k = 0; k < 3; k++) {
+                    candidates.push(Date.UTC(2025, 1, 22) + (fator - 1000 + 9000 * k) * DAY);
+                }
+            }
+            const refUTC = Date.UTC(ref.getFullYear(), ref.getMonth(), ref.getDate());
+            const best = candidates.reduce((a, b) => Math.abs(b - refUTC) < Math.abs(a - refUTC) ? b : a);
+            const d = new Date(best);
+            return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+        }
+
+        // Feriados bancários nacionais: fixos + Carnaval (seg/ter), Sexta-feira Santa e Corpus Christi
+        const holidayCache = {};
+        function bankHolidays(year) {
+            if (holidayCache[year]) return holidayCache[year];
+            // Páscoa (algoritmo de Meeus/Jones/Butcher)
+            const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+            const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+            const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+            const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+            const m = Math.floor((a + 11 * h + 22 * l) / 451);
+            const month = Math.floor((h + l - 7 * m + 114) / 31) - 1;
+            const day = ((h + l - 7 * m + 114) % 31) + 1;
+            const easter = new Date(year, month, day);
+            const rel = n => { const x = new Date(easter); x.setDate(x.getDate() + n); return x; };
+            const fixed = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'];
+            const set = new Set(fixed.map(md => `${year}-${md}`));
+            [rel(-48), rel(-47), rel(-2), rel(60)].forEach(x =>
+                set.add(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`));
+            holidayCache[year] = set;
+            return set;
+        }
+
+        function isNonBusinessDay(date) {
+            const wd = date.getDay();
+            if (wd === 0 || wd === 6) return true;
+            const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+            return bankHolidays(date.getFullYear()).has(key);
+        }
+
+        function parseBRDate(str) {
+            const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(str || '');
+            return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : null;
+        }
+
+        /**
+         * Situação do pagamento em relação ao vencimento.
+         * Vencimento em sábado, domingo ou feriado bancário nacional pode ser pago no
+         * dia útil seguinte sem atraso (feriados estaduais/municipais não são considerados).
+         */
+        function dueStatus(item) {
+            const venc = parseBRDate(item.vencimento);
+            const pago = parseBRDate(item.data);
+            if (!venc || !pago) return null;
+            const DAY = 86400000;
+            const diasAntes = Math.round((venc - pago) / DAY);
+            const limite = new Date(venc);
+            while (isNonBusinessDay(limite)) limite.setDate(limite.getDate() + 1);
+            const diasAtraso = Math.round((pago - limite) / DAY);
+            if (diasAtraso > 0) return { tipo: 'atraso', dias: diasAtraso, texto: `${diasAtraso} dia${diasAtraso > 1 ? 's' : ''} de atraso` };
+            if (diasAntes > 0) return { tipo: 'antecipado', dias: diasAntes, texto: `pago ${diasAntes} dia${diasAntes > 1 ? 's' : ''} antes` };
+            return { tipo: 'no_dia', dias: 0, texto: 'pago no vencimento' };
         }
 
         /**
@@ -714,6 +826,7 @@
                 const matchesSearch = !searchTerm || 
                     item.credor.toLowerCase().includes(searchTerm) ||
                     item.data.includes(searchTerm) ||
+                    (item.vencimento || '').includes(searchTerm) ||
                     item.nsu.includes(searchTerm) ||
                     formattedVal.includes(searchTerm) ||
                     item.valor.toString().replace('.', ',').includes(searchTerm);
@@ -753,8 +866,8 @@
                     const netA = a.desconto - a.juros;
                     const netB = b.desconto - b.juros;
                     return (netA - netB) * dir;
-                } else if (key === 'data') {
-                    return (dateKey(a.data) - dateKey(b.data)) * dir;
+                } else if (key === 'data' || key === 'vencimento') {
+                    return (dateKey(a[key]) - dateKey(b[key])) * dir;
                 } else {
                     return String(a[key] || '').localeCompare(String(b[key] || ''), 'pt-BR') * dir;
                 }
@@ -773,7 +886,7 @@
             if (filteredTransactions.length === 0) {
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="6" class="py-8 text-center text-slate-400">
+                        <td colspan="7" class="py-8 text-center text-slate-400">
                             Nenhum título encontrado com os filtros atuais.
                         </td>
                     </tr>
@@ -804,6 +917,17 @@
                     diffBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold">+${formatCurrency(item.juros)}</span>`;
                 }
 
+                // Célula de vencimento com a situação (antecipado / no dia / atraso)
+                let vencCell = '<span class="text-slate-300 text-xs" title="Guia de arrecadação ou boleto sem vencimento na linha digitável">—</span>';
+                if (item.vencimento) {
+                    const st = dueStatus(item);
+                    const stClass = !st ? 'text-slate-400'
+                        : st.tipo === 'atraso' ? 'text-amber-700 font-semibold'
+                        : st.tipo === 'no_dia' ? 'text-slate-500' : 'text-emerald-700';
+                    vencCell = `<div class="text-xs font-semibold text-slate-700">${item.vencimento}</div>` +
+                        (st ? `<div class="text-[11px] ${stClass}">${st.texto}</div>` : '');
+                }
+
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-blue-50/50 transition-colors';
                 tr.innerHTML = `
@@ -812,6 +936,9 @@
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">
                             ${item.data}
                         </span>
+                    </td>
+                    <td class="py-3 px-4 whitespace-nowrap">
+                        ${vencCell}
                     </td>
                     <td class="py-3 px-4">
                         <div class="font-semibold text-slate-800">${escapeHTML(item.credor)}</div>
@@ -934,6 +1061,8 @@
 
             const worksheetData = filteredTransactions.map(item => ({
                 'Data de Pagamento': item.data,
+                'Vencimento': item.vencimento || '',
+                'Situação': (dueStatus(item) || {}).texto || '',
                 'Credor / Favorecido': item.credor,
                 'Valor Original (R$)': item.valorOriginal,
                 'Desconto Obtido (R$)': item.desconto,
@@ -949,6 +1078,8 @@
             // Ajustar largura das colunas
             worksheet['!cols'] = [
                 { wch: 18 },
+                { wch: 13 },
+                { wch: 22 },
                 { wch: 42 },
                 { wch: 18 },
                 { wch: 18 },
@@ -1039,6 +1170,7 @@
                 return [
                     idx + 1,
                     item.data,
+                    item.vencimento || '—',
                     item.credor,
                     item.nsu,
                     formatCurrency(item.valorOriginal),
@@ -1049,10 +1181,10 @@
 
             doc.autoTable({
                 startY: 52,
-                head: [['#', 'Data', 'Credor / Favorecido', 'NSU', 'Original', 'Desc./Juros', 'Valor Pago']],
+                head: [['#', 'Pagto', 'Vencto', 'Credor / Favorecido', 'NSU', 'Original', 'Desc./Juros', 'Valor Pago']],
                 body: tableBody,
                 foot: [[
-                    '', '', 'TOTAIS DO RELATÓRIO', '',
+                    '', '', '', 'TOTAIS DO RELATÓRIO', '',
                     formatCurrency(totalOriginal),
                     totalDesconto - totalJuros > 0 
                         ? `-${formatCurrency(totalDesconto - totalJuros)}` 
@@ -1078,21 +1210,22 @@
                     fontStyle: 'bold'
                 },
                 columnStyles: {
-                    0: { cellWidth: 9, halign: 'center' },
-                    1: { cellWidth: 20 },
-                    2: { cellWidth: 'auto' },
-                    3: { cellWidth: 22 },
-                    4: { cellWidth: 24, halign: 'right' },
-                    5: { cellWidth: 22, halign: 'right' },
-                    6: { cellWidth: 25, halign: 'right', fontStyle: 'bold' }
+                    0: { cellWidth: 8, halign: 'center' },
+                    1: { cellWidth: 17 },
+                    2: { cellWidth: 17 },
+                    3: { cellWidth: 'auto' },
+                    4: { cellWidth: 20 },
+                    5: { cellWidth: 21, halign: 'right' },
+                    6: { cellWidth: 20, halign: 'right' },
+                    7: { cellWidth: 22, halign: 'right', fontStyle: 'bold' }
                 },
                 didParseCell: function(data) {
                     // Alinha cabeçalhos numéricos à direita
-                    if ((data.section === 'head' || data.section === 'foot') && [4, 5, 6].includes(data.column.index)) {
+                    if ((data.section === 'head' || data.section === 'foot') && [5, 6, 7].includes(data.column.index)) {
                         data.cell.styles.halign = 'right';
                     }
                     // Colore descontos em verde e juros em âmbar
-                    if (data.section === 'body' && data.column.index === 5) {
+                    if (data.section === 'body' && data.column.index === 6) {
                         const val = String(data.cell.raw);
                         if (val.startsWith('-')) data.cell.styles.textColor = [4, 120, 87];
                         else if (val.startsWith('+')) data.cell.styles.textColor = [180, 83, 9];
@@ -1122,9 +1255,11 @@
         function exportCSV() {
             if (filteredTransactions.length === 0) return;
 
-            const headers = ['Data Pagamento', 'Credor', 'Valor Original', 'Desconto', 'Juros/Multa', 'Valor Pago', 'Operacao', 'NSU', 'Codigo Barras'];
+            const headers = ['Data Pagamento', 'Vencimento', 'Situacao', 'Credor', 'Valor Original', 'Desconto', 'Juros/Multa', 'Valor Pago', 'Operacao', 'NSU', 'Codigo Barras'];
             const rows = filteredTransactions.map(item => [
                 item.data,
+                item.vencimento || '',
+                (dueStatus(item) || {}).texto || '',
                 `"${item.credor.replace(/"/g, '""')}"`,
                 item.valorOriginal.toFixed(2).replace('.', ','),
                 item.desconto.toFixed(2).replace('.', ','),
@@ -1156,10 +1291,11 @@
         function copyToClipboard() {
             if (filteredTransactions.length === 0) return;
 
-            const lines = ['Data Pagamento\tCredor\tValor Original\tDesconto\tJuros\tValor Pago'];
+            const lines = ['Data Pagamento\tVencimento\tCredor\tValor Original\tDesconto\tJuros\tValor Pago'];
             filteredTransactions.forEach(item => {
                 lines.push([
                     item.data,
+                    item.vencimento || '',
                     item.credor,
                     item.valorOriginal.toFixed(2).replace('.', ','),
                     item.desconto.toFixed(2).replace('.', ','),
