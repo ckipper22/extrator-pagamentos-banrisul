@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Importador de Títulos Pagos - Banrisul Office Banking</title>
+    
+    <!-- Tailwind CSS para estilização moderna e responsiva -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Fonte Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Ícones Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- PDF.js para leitura de arquivos PDF diretamente no navegador -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <!-- SheetJS (XLSX) para exportação real em Excel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <!-- jsPDF e AutoTable para geração de relatório PDF profissional -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Estilo customizado para barra de rolagem */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+    <!-- Cabeçalho Institucional -->
+    <header class="bg-gradient-to-r from-blue-900 via-blue-800 to-sky-700 text-white shadow-lg">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="bg-white/15 p-2.5 rounded-xl backdrop-blur-sm border border-white/20">
+                    <i data-lucide="file-spreadsheet" class="w-7 h-7 text-sky-200"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl sm:text-2xl font-bold tracking-tight">Extrator de Pagamentos Banrisul</h1>
+                    <p class="text-xs sm:text-sm text-sky-200">Importação inteligente de relatórios PDF do Office Banking</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs bg-blue-950/50 px-3 py-1.5 rounded-full border border-blue-700/50">
+                <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
+                <span>Processamento 100% local e seguro</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+
+        <!-- Área de Upload (Drag & Drop) -->
+        <section id="uploadSection" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 transition-all">
+            <div id="dropZone" class="border-2 border-dashed border-sky-300 hover:border-blue-600 bg-sky-50/50 hover:bg-sky-50 rounded-xl p-8 text-center cursor-pointer transition-all flex flex-col items-center justify-center group">
+                <input type="file" id="fileInput" accept="application/pdf" multiple class="hidden">
+                
+                <div class="w-16 h-16 bg-blue-100 text-blue-700 rounded-2xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform shadow-sm">
+                    <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+                </div>
+                
+                <h2 class="text-lg font-semibold text-slate-800 mb-1">Arraste o PDF do Banrisul aqui ou clique para selecionar</h2>
+                <p class="text-sm text-slate-500 max-w-md mx-auto mb-4">
+                    Suporta relatórios de "Consulta Operações / Emite Recibos" (pode selecionar múltiplos arquivos PDF de uma só vez).
+                </p>
+                
+                <button type="button" class="px-5 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-xl shadow-sm transition-colors inline-flex items-center gap-2">
+                    <i data-lucide="folder-open" class="w-4 h-4"></i>
+                    Selecionar Arquivo(s) PDF
+                </button>
+            </div>
+
+            <!-- Barra de Progresso -->
+            <div id="loadingState" class="hidden mt-6 space-y-2">
+                <div class="flex items-center justify-between text-sm font-medium text-blue-800">
+                    <span class="flex items-center gap-2">
+                        <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+                        <span id="loadingText">Lendo páginas do PDF e extraindo títulos...</span>
+                    </span>
+                    <span id="loadingPercent">0%</span>
+                </div>
+                <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                    <div id="progressBar" class="bg-blue-600 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Notificação / Mensagem de Status (Substitui alert) -->
+        <div id="toastMessage" class="hidden rounded-xl p-4 border flex items-center justify-between shadow-sm transition-all">
+            <div class="flex items-center gap-3">
+                <i id="toastIcon" data-lucide="info" class="w-5 h-5"></i>
+                <span id="toastText" class="text-sm font-medium"></span>
+            </div>
+            <button onclick="hideToast()" class="text-current opacity-70 hover:opacity-100 p-1">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <!-- Painel de Resultados (Oculto até importar) -->
+        <div id="resultsContainer" class="hidden space-y-6">
+            
+            <!-- Cards de Resumo (KPIs) -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-4">
+                    <div class="p-3 bg-blue-100 text-blue-700 rounded-xl">
+                        <i data-lucide="hash" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Títulos Extraídos</p>
+                        <p id="kpiCount" class="text-2xl font-bold text-slate-800">0</p>
+                    </div>
+                </div>
+
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-4">
+                    <div class="p-3 bg-sky-100 text-sky-700 rounded-xl">
+                        <i data-lucide="file-text" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Valor Original (Boletos)</p>
+                        <p id="kpiOriginal" class="text-xl font-bold text-slate-800">R$ 0,00</p>
+                        <p id="kpiDiffSummary" class="text-[11px] font-medium text-emerald-600 mt-0.5">Desc: R$ 0,00 | Juros: R$ 0,00</p>
+                    </div>
+                </div>
+
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-4">
+                    <div class="p-3 bg-emerald-100 text-emerald-700 rounded-xl">
+                        <i data-lucide="dollar-sign" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Valor Total Pago</p>
+                        <p id="kpiTotal" class="text-2xl font-bold text-emerald-700">R$ 0,00</p>
+                    </div>
+                </div>
+
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-4">
+                    <div class="p-3 bg-purple-100 text-purple-700 rounded-xl">
+                        <i data-lucide="file-check" class="w-6 h-6"></i>
+                    </div>
+                    <div class="overflow-hidden">
+                        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Conferência Rodapé PDF</p>
+                        <p id="kpiPdfFooter" class="text-sm font-semibold text-slate-700 truncate" title="Total informado no final do PDF">Não detectado</p>
+                        <p id="kpiCreditorsText" class="text-[11px] text-slate-500 mt-0.5">0 credores distintos</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Barra de Ferramentas: Filtros e Exportação -->
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+                
+                <!-- Filtros -->
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-grow">
+                    <div class="relative flex-grow max-w-md">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                        <input type="text" id="searchInput" placeholder="Buscar por credor, NSU ou valor..." 
+                               class="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all">
+                    </div>
+
+                    <select id="dateFilter" class="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="">Todas as datas</option>
+                    </select>
+
+                    <select id="creditorFilter" class="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-xs">
+                        <option value="">Todos os credores</option>
+                    </select>
+                </div>
+
+                <!-- Botões de Ação -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <button onclick="copyToClipboard()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-xl transition-colors inline-flex items-center gap-2" title="Copiar dados tabulados para colar no Excel">
+                        <i data-lucide="copy" class="w-4 h-4"></i>
+                        <span>Copiar Tabela</span>
+                    </button>
+
+                    <button onclick="exportCSV()" class="px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-sm font-medium rounded-xl transition-colors inline-flex items-center gap-2">
+                        <i data-lucide="file-text" class="w-4 h-4"></i>
+                        <span>CSV</span>
+                    </button>
+
+                    <button onclick="exportPDF()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm font-medium rounded-xl shadow-sm transition-colors inline-flex items-center gap-2">
+                        <i data-lucide="file-down" class="w-4 h-4"></i>
+                        <span>PDF</span>
+                    </button>
+
+                    <button onclick="exportExcel()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl shadow-sm transition-colors inline-flex items-center gap-2">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>Excel (.xlsx)</span>
+                    </button>
+                    
+                    <button onclick="clearData()" class="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition-colors" title="Limpar tudo e importar novo arquivo">
+                        <i data-lucide="trash-2" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tabela de Resultados -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-100/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                                <th class="py-3.5 px-4 w-12 text-center">#</th>
+                                <th class="py-3.5 px-4 cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('data')">
+                                    <div class="flex items-center gap-1">
+                                        Data Pagto
+                                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
+                                    </div>
+                                </th>
+                                <th class="py-3.5 px-4 cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('credor')">
+                                    <div class="flex items-center gap-1">
+                                        Credor / Favorecido
+                                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
+                                    </div>
+                                </th>
+                                <th class="py-3.5 px-4 text-right cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('valorOriginal')">
+                                    <div class="flex items-center justify-end gap-1">
+                                        Valor Original
+                                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
+                                    </div>
+                                </th>
+                                <th class="py-3.5 px-4 text-right cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('desconto')">
+                                    <div class="flex items-center justify-end gap-1">
+                                        Desc. / Juros
+                                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
+                                    </div>
+                                </th>
+                                <th class="py-3.5 px-4 text-right cursor-pointer hover:text-blue-700 select-none" onclick="sortTable('valor')">
+                                    <div class="flex items-center justify-end gap-1">
+                                        Valor Pago
+                                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 opacity-50"></i>
+                                    </div>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody id="tableBody" class="divide-y divide-slate-100 text-sm">
+                            <!-- Linhas inseridas via JavaScript -->
+                        </tbody>
+                        <tfoot class="bg-slate-50 border-t-2 border-slate-200 font-semibold text-slate-800">
+                            <tr>
+                                <td colspan="3" class="py-3.5 px-4 text-right text-xs uppercase tracking-wider text-slate-500">
+                                    Total Filtrado (<span id="footerCount">0</span> títulos):
+                                </td>
+                                <td id="footerOriginal" class="py-3.5 px-4 text-right text-sm font-bold text-slate-700 font-mono">
+                                    R$ 0,00
+                                </td>
+                                <td id="footerDiff" class="py-3.5 px-4 text-right text-xs font-bold font-mono">
+                                    R$ 0,00
+                                </td>
+                                <td id="footerTotal" class="py-3.5 px-4 text-right text-base font-bold text-emerald-700 font-mono">
+                                    R$ 0,00
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Resumo Agrupado por Credor (Expansível) -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                        <i data-lucide="pie-chart" class="w-5 h-5 text-blue-600"></i>
+                        Resumo Consolidado por Credor
+                    </h3>
+                    <span class="text-xs text-slate-500">Ordenado por maior valor pago</span>
+                </div>
+                <div id="creditorSummaryGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <!-- Cards de resumo por credor -->
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Rodapé -->
+    <footer class="bg-white border-t border-slate-200 py-4 mt-12">
+        <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-400">
+            Extrator Financeiro Banrisul Office Banking &bull; Desenvolvido para agilizar a conciliação de contas pagas.
+        </div>
+    </footer>
+
+    <script>
+        // Configuração obrigatória do Worker do PDF.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // Estado global da aplicação
+        let allTransactions = [];
+        let filteredTransactions = [];
+        let sortConfig = { key: null, direction: 'asc' };
+        let pdfFooterInfo = null;          // { count, total } somado de todos os PDFs importados
+        let fileFooters = {};              // rodapé por arquivo já importado
+        let currentFileFooters = {};       // rodapés lidos na importação em andamento
+
+        // Inicializar ícones
+        lucide.createIcons();
+
+        // Elementos DOM
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const loadingState = document.getElementById('loadingState');
+        const loadingText = document.getElementById('loadingText');
+        const loadingPercent = document.getElementById('loadingPercent');
+        const progressBar = document.getElementById('progressBar');
+        const resultsContainer = document.getElementById('resultsContainer');
+        const searchInput = document.getElementById('searchInput');
+        const dateFilter = document.getElementById('dateFilter');
+        const creditorFilter = document.getElementById('creditorFilter');
+
+        // Eventos de Drag & Drop e Seleção de Arquivo
+        dropZone.addEventListener('click', () => fileInput.click());
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-blue-600', 'bg-blue-50');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('border-blue-600', 'bg-blue-50');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-blue-600', 'bg-blue-50');
+            if (e.dataTransfer.files.length > 0) {
+                handleFiles(e.dataTransfer.files);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFiles(e.target.files);
+            }
+        });
+
+        // Eventos de Filtro
+        searchInput.addEventListener('input', applyFilters);
+        dateFilter.addEventListener('change', applyFilters);
+        creditorFilter.addEventListener('change', applyFilters);
+
+        /**
+         * Exibe notificação amigável na tela
+         */
+        function showToast(message, type = 'info') {
+            const toast = document.getElementById('toastMessage');
+            const text = document.getElementById('toastText');
+            const icon = document.getElementById('toastIcon');
+
+            toast.className = 'rounded-xl p-4 border flex items-center justify-between shadow-sm transition-all mb-4 ';
+            
+            if (type === 'success') {
+                toast.classList.add('bg-emerald-50', 'border-emerald-200', 'text-emerald-800');
+                icon.setAttribute('data-lucide', 'check-circle-2');
+            } else if (type === 'error') {
+                toast.classList.add('bg-rose-50', 'border-rose-200', 'text-rose-800');
+                icon.setAttribute('data-lucide', 'alert-circle');
+            } else {
+                toast.classList.add('bg-blue-50', 'border-blue-200', 'text-blue-800');
+                icon.setAttribute('data-lucide', 'info');
+            }
+
+            text.textContent = message;
+            toast.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function hideToast() {
+            document.getElementById('toastMessage').classList.add('hidden');
+        }
+
+        /**
+         * Processa os arquivos PDF selecionados
+         */
+        async function handleFiles(files) {
+            const pdfFiles = Array.from(files).filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            
+            if (pdfFiles.length === 0) {
+                showToast('Por favor, selecione apenas arquivos no formato PDF.', 'error');
+                return;
+            }
+
+            hideToast();
+            loadingState.classList.remove('hidden');
+            updateProgress(5, 'Iniciando leitura dos arquivos...');
+
+            let extractedItems = [];
+            currentFileFooters = {};
+
+            try {
+                for (let fIndex = 0; fIndex < pdfFiles.length; fIndex++) {
+                    const file = pdfFiles[fIndex];
+                    const arrayBuffer = await file.arrayBuffer();
+                    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    
+                    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                        const progress = Math.round(((fIndex + (pageNum / pdf.numPages)) / pdfFiles.length) * 90);
+                        updateProgress(progress, `Processando "${file.name}" - Página ${pageNum} de ${pdf.numPages}...`);
+
+                        const page = await pdf.getPage(pageNum);
+                        const textContent = await page.getTextContent();
+                        
+                        // Parseamento geométrico dos itens de texto da página
+                        const pageTransactions = parseBanrisulPage(textContent.items, file.name);
+                        extractedItems = extractedItems.concat(pageTransactions);
+                    }
+                }
+
+                updateProgress(100, 'Concluído!');
+
+                if (extractedItems.length === 0) {
+                    showToast('Nenhum título pago foi identificado no PDF. Verifique se é o relatório de Consulta de Operações do Banrisul.', 'error');
+                    loadingState.classList.add('hidden');
+                    return;
+                }
+
+                // Consolida os rodapés por arquivo (reimportar o mesmo arquivo não duplica)
+                Object.assign(fileFooters, currentFileFooters);
+                const footers = Object.values(fileFooters);
+                pdfFooterInfo = footers.length > 0
+                    ? footers.reduce((acc, f) => ({ count: acc.count + f.count, total: acc.total + f.total }), { count: 0, total: 0 })
+                    : null;
+
+                const countBefore = allTransactions.length;
+
+                // Adiciona aos registros existentes (ou substitui se estiver vazio)
+                allTransactions = [...allTransactions, ...extractedItems];
+                
+                // Remove duplicatas exatas baseadas em NSU + Data + Valor
+                const uniqueMap = new Map();
+                allTransactions.forEach(item => {
+                    const uniqueKey = `${item.nsu}-${item.data}-${item.valor}-${item.credor}`;
+                    if (!uniqueMap.has(uniqueKey)) {
+                        uniqueMap.set(uniqueKey, item);
+                    }
+                });
+                allTransactions = Array.from(uniqueMap.values());
+
+                populateFilterDropdowns();
+                applyFilters();
+                
+                resultsContainer.classList.remove('hidden');
+                const added = allTransactions.length - countBefore;
+                const ignored = extractedItems.length - added;
+                showToast(
+                    `${added} títulos importados com sucesso!` + (ignored > 0 ? ` (${ignored} repetidos ignorados)` : ''),
+                    'success'
+                );
+
+            } catch (error) {
+                console.error('Erro ao processar PDF:', error);
+                showToast('Ocorreu um erro ao ler o PDF: ' + error.message, 'error');
+            } finally {
+                setTimeout(() => {
+                    loadingState.classList.add('hidden');
+                }, 600);
+                fileInput.value = '';
+            }
+        }
+
+        function updateProgress(percent, text) {
+            progressBar.style.width = `${percent}%`;
+            loadingPercent.textContent = `${percent}%`;
+            loadingText.textContent = text;
+        }
+
+        /**
+         * Algoritmo especializado para interpretar o layout tabular real do Banrisul Office Banking.
+         * Na tabela do Banrisul, cada lançamento possui 2 sub-linhas:
+         * - Coluna esquerda (X < 120): Data (centralizada verticalmente entre as duas sub-linhas)
+         * - Sub-linha superior: NSU | Situação (EFETUADA) | Valor (R$ XX,XX) | Operação | Agência/Conta
+         * - Sub-linha inferior: Complemento (NOME DO CREDOR - CÓDIGO DE BARRAS)
+         */
+        function parseBanrisulPage(items, fileName) {
+            const dates = [];
+            const rowsMap = [];
+
+            // 1. Separar os elementos de Data (coluna esquerda) e agrupar o restante por linha Y
+            items.forEach(item => {
+                const str = item.str.trim();
+                if (!str) return;
+
+                const x = item.transform[4];
+                const y = item.transform[5];
+
+                // Verifica se é uma data na coluna esquerda (ex: 03/11/2026), ignorando a data/hora do topo da página
+                if (/^\d{2}\/\d{2}\/\d{4}$/.test(str) && x < 130) {
+                    dates.push({ y: y, text: str });
+                    return;
+                }
+
+                // Agrupa os demais itens em linhas horizontais com tolerância de 3.5px
+                let row = rowsMap.find(r => Math.abs(r.y - y) <= 3.5);
+                if (!row) {
+                    row = { y: y, items: [] };
+                    rowsMap.push(row);
+                }
+                row.items.push({ x, text: str });
+            });
+
+            // Ordenar linhas de cima para baixo (Y decrescente no sistema de coordenadas PDF)
+            rowsMap.sort((a, b) => b.y - a.y);
+
+            // Montar o texto ordenado da esquerda para a direita em cada linha
+            const textLines = rowsMap.map(row => {
+                row.items.sort((a, b) => a.x - b.x);
+                return {
+                    y: row.y,
+                    text: row.items.map(i => i.text).join(' ')
+                };
+            });
+
+            // Verificar se existe o resumo de rodapé do Banrisul (ex: "Efetuados 145 R$ 51.111,59")
+            const fullPageText = textLines.map(l => l.text).join('\n');
+            const footerMatch = fullPageText.match(/Efetuados\s+(\d+)\s+R\$\s*([\d.]+,\d{2})/i);
+            if (footerMatch) {
+                // Guarda por arquivo (o último rodapé encontrado em cada PDF vale)
+                currentFileFooters[fileName] = {
+                    count: parseInt(footerMatch[1], 10),
+                    total: parseFloat(footerMatch[2].replace(/\./g, '').replace(',', '.'))
+                };
+            }
+
+            // 2. Percorrer as linhas buscando o padrão: [NSU 11 dígitos] + [EFETUADA] + [R$ Valor]
+            const transactions = [];
+            const headerRowRegex = /\b(\d{11})\b.*\bEFETUADA\b.*R\$\s*([\d.]+,\d{2})/;
+
+            for (let i = 0; i < textLines.length; i++) {
+                const currentLine = textLines[i];
+                const match = currentLine.text.match(headerRowRegex);
+
+                if (match) {
+                    const nsu = match[1];
+                    const valorStr = match[2];
+                    const valorFloat = parseFloat(valorStr.replace(/\./g, '').replace(',', '.'));
+
+                    // Identificar tipo de operação
+                    let operacao = 'Título';
+                    if (currentLine.text.includes('Simples Nacional')) operacao = 'Simples Nacional';
+                    else if (currentLine.text.includes('Arrecadação')) operacao = 'Arrecadação';
+                    else if (currentLine.text.includes('FGTS')) operacao = 'FGTS';
+                    else if (currentLine.text.includes('DARF')) operacao = 'DARF';
+
+                    // A linha imediatamente abaixo (i + 1) é a linha de Complemento: "CREDOR - CÓDIGO DE BARRAS"
+                    let credor = 'Credor não identificado';
+                    let compY = currentLine.y;
+                    let codigoBarras = '';
+                    let valorOriginal = valorFloat;
+                    let desconto = 0;
+                    let juros = 0;
+
+                    if (i + 1 < textLines.length) {
+                        const nextLine = textLines[i + 1];
+                        // Garante que a próxima linha não seja outro lançamento (não começa com NSU de 11 dígitos)
+                        if (!/^\d{11}\b/.test(nextLine.text) && !nextLine.text.startsWith('http') && !nextLine.text.startsWith('Situação')) {
+                            compY = nextLine.y;
+                            
+                            // Extrai tudo que vem ANTES do hífen seguido de código de barras (ou antes de sequência numérica longa)
+                            let rawComp = nextLine.text;
+                            
+                            // Captura a sequência numérica da linha digitável / código de barras (44 a 48 dígitos)
+                            const barcodeMatch = rawComp.match(/(\d{44,48})/);
+                            if (barcodeMatch) {
+                                codigoBarras = barcodeMatch[1];
+                                const parsedOriginal = extractOriginalValueFromBarcode(codigoBarras);
+                                if (parsedOriginal !== null && parsedOriginal > 0) {
+                                    valorOriginal = parsedOriginal;
+                                    // Calcula diferença arredondando para 2 casas decimais para evitar imprecisão de ponto flutuante
+                                    const diff = Math.round((valorOriginal - valorFloat) * 100) / 100;
+                                    if (diff > 0) {
+                                        desconto = diff;
+                                    } else if (diff < 0) {
+                                        juros = Math.abs(diff);
+                                    }
+                                }
+                            }
+
+                            // Caso padrão da imagem: "GRUPO SC - 2379312909225..." ou "GRUPO SC 2379312909225..."
+                            const beforeBarcode = rawComp.split(/\s*-\s*\d{15,}|\s+\d{15,}/)[0];
+                            
+                            let cleanedCredor = beforeBarcode
+                                .replace(/\b0758-\d{2}\.\d{6}\.\d-\d\b/g, '')
+                                .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
+                                .replace(/\s{2,}/g, ' ')
+                                .trim();
+
+                            if (cleanedCredor.length >= 2) {
+                                credor = cleanedCredor;
+                            }
+                        }
+                    }
+
+                    // 3. Encontrar a Data correspondente:
+                    // Como a Data fica verticalmente centralizada entre currentLine.y e compY,
+                    // buscamos a data cuja coordenada Y esteja mais próxima do ponto médio entre as duas linhas!
+                    const midY = (currentLine.y + compY) / 2;
+                    let closestDate = null;
+                    let minDiff = Infinity;
+
+                    for (const d of dates) {
+                        const diff = Math.abs(d.y - midY);
+                        if (diff < minDiff && diff <= 25) {
+                            minDiff = diff;
+                            closestDate = d.text;
+                        }
+                    }
+
+                    transactions.push({
+                        data: closestDate || 'Data n/d',
+                        credor: credor,
+                        valorOriginal: valorOriginal,
+                        desconto: desconto,
+                        juros: juros,
+                        valor: valorFloat,
+                        operacao: operacao,
+                        nsu: nsu,
+                        codigoBarras: codigoBarras,
+                        arquivo: fileName
+                    });
+                }
+            }
+
+            return transactions;
+        }
+
+        /**
+         * Decodifica o Valor Nominal (Original) a partir da linha digitável / código de barras.
+         * - Boletos Bancários (47 dígitos, iniciam com código do banco != 8): últimos 10 dígitos = valor em centavos.
+         * - Arrecadação / Tributos (48 dígitos, iniciam com '8'): posições 4 a 15 (11 dígitos sem DV) = valor em centavos.
+         */
+        function extractOriginalValueFromBarcode(digits) {
+            if (!digits) return null;
+
+            // Boleto de Cobrança Bancária (Linha digitável de 47 dígitos)
+            if (digits.length === 47 && !digits.startsWith('8')) {
+                const valueDigits = digits.slice(-10);
+                const val = parseInt(valueDigits, 10) / 100;
+                return isNaN(val) ? null : val;
+            }
+
+            // Código de barras bruto de 44 dígitos (Cobrança Bancária)
+            if (digits.length === 44 && !digits.startsWith('8')) {
+                const valueDigits = digits.slice(9, 19);
+                const val = parseInt(valueDigits, 10) / 100;
+                return isNaN(val) ? null : val;
+            }
+
+            // Guias de Arrecadação / Tributos (48 dígitos começando com 8)
+            if (digits.length === 48 && digits.startsWith('8')) {
+                // 3º dígito = identificador de valor: 6 ou 8 = valor efetivo em reais; 7 ou 9 = valor de referência (não usar)
+                if (digits[2] !== '6' && digits[2] !== '8') return null;
+                // Bloco 1: dígitos 0..10 (11º é DV); Bloco 2: dígitos 12..22
+                const raw11 = digits.slice(4, 11) + digits.slice(12, 16);
+                const val = parseInt(raw11, 10) / 100;
+                return isNaN(val) ? null : val;
+            }
+
+            return null;
+        }
+
+        /**
+         * Preenche os selects de filtro com datas e credores únicos
+         */
+        function populateFilterDropdowns() {
+            const dates = [...new Set(allTransactions.map(t => t.data))];
+            const creditors = [...new Set(allTransactions.map(t => t.credor))].sort();
+
+            dates.sort((a, b) => dateKey(a) - dateKey(b));
+            const prevDate = dateFilter.value;
+            const prevCreditor = creditorFilter.value;
+
+            // Usa new Option() para que nomes com aspas ou "<" não quebrem a lista
+            dateFilter.innerHTML = '';
+            dateFilter.add(new Option(`Todas as datas (${dates.length})`, ''));
+            dates.forEach(d => dateFilter.add(new Option(d, d)));
+
+            creditorFilter.innerHTML = '';
+            creditorFilter.add(new Option(`Todos os credores (${creditors.length})`, ''));
+            creditors.forEach(c => creditorFilter.add(new Option(c, c)));
+
+            if (dates.includes(prevDate)) dateFilter.value = prevDate;
+            if (creditors.includes(prevCreditor)) creditorFilter.value = prevCreditor;
+        }
+
+        /**
+         * Aplica busca textual e filtros de dropdown
+         */
+        function applyFilters() {
+            const searchTerm = searchInput.value.toLowerCase().trim();
+            const selectedDate = dateFilter.value;
+            const selectedCreditor = creditorFilter.value;
+
+            filteredTransactions = allTransactions.filter(item => {
+                const matchesDate = !selectedDate || item.data === selectedDate;
+                const matchesCreditor = !selectedCreditor || item.credor === selectedCreditor;
+                
+                const formattedVal = formatCurrency(item.valor).toLowerCase();
+                const matchesSearch = !searchTerm || 
+                    item.credor.toLowerCase().includes(searchTerm) ||
+                    item.data.includes(searchTerm) ||
+                    item.nsu.includes(searchTerm) ||
+                    formattedVal.includes(searchTerm) ||
+                    item.valor.toString().replace('.', ',').includes(searchTerm);
+
+                return matchesDate && matchesCreditor && matchesSearch;
+            });
+
+            if (sortConfig.key) {
+                sortData(sortConfig.key, false);
+            }
+
+            renderTable();
+            updateKPIs();
+            renderCreditorSummary();
+        }
+
+        /**
+         * Ordenação das colunas
+         */
+        function sortTable(key) {
+            if (sortConfig.key === key) {
+                sortConfig.direction = sortConfig.direction === 'asc' ? 'desc' : 'asc';
+            } else {
+                sortConfig.key = key;
+                sortConfig.direction = 'asc';
+            }
+            sortData(key, true);
+        }
+
+        function sortData(key, shouldRender = true) {
+            const dir = sortConfig.direction === 'asc' ? 1 : -1;
+            
+            filteredTransactions.sort((a, b) => {
+                if (key === 'valor' || key === 'valorOriginal') {
+                    return (a[key] - b[key]) * dir;
+                } else if (key === 'desconto') {
+                    const netA = a.desconto - a.juros;
+                    const netB = b.desconto - b.juros;
+                    return (netA - netB) * dir;
+                } else if (key === 'data') {
+                    return (dateKey(a.data) - dateKey(b.data)) * dir;
+                } else {
+                    return String(a[key] || '').localeCompare(String(b[key] || ''), 'pt-BR') * dir;
+                }
+            });
+
+            if (shouldRender) renderTable();
+        }
+
+        /**
+         * Renderiza as linhas da tabela
+         */
+        function renderTable() {
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = '';
+
+            if (filteredTransactions.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="py-8 text-center text-slate-400">
+                            Nenhum título encontrado com os filtros atuais.
+                        </td>
+                    </tr>
+                `;
+                document.getElementById('footerCount').textContent = '0';
+                document.getElementById('footerOriginal').textContent = 'R$ 0,00';
+                document.getElementById('footerDiff').textContent = 'R$ 0,00';
+                document.getElementById('footerTotal').textContent = 'R$ 0,00';
+                return;
+            }
+
+            let totalFiltered = 0;
+            let totalOriginal = 0;
+            let totalDesconto = 0;
+            let totalJuros = 0;
+
+            filteredTransactions.forEach((item, index) => {
+                totalFiltered += item.valor;
+                totalOriginal += item.valorOriginal;
+                totalDesconto += item.desconto;
+                totalJuros += item.juros;
+
+                // Badge visual para Desconto (verde) ou Juros/Multa (vermelho/âmbar)
+                let diffBadge = '<span class="text-slate-300 text-xs">—</span>';
+                if (item.desconto > 0) {
+                    diffBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">-${formatCurrency(item.desconto)}</span>`;
+                } else if (item.juros > 0) {
+                    diffBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold">+${formatCurrency(item.juros)}</span>`;
+                }
+
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-blue-50/50 transition-colors';
+                tr.innerHTML = `
+                    <td class="py-3 px-4 text-center text-xs text-slate-400 font-mono">${index + 1}</td>
+                    <td class="py-3 px-4 whitespace-nowrap font-medium text-slate-700">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">
+                            ${item.data}
+                        </span>
+                    </td>
+                    <td class="py-3 px-4">
+                        <div class="font-semibold text-slate-800">${escapeHTML(item.credor)}</div>
+                        <div class="text-[11px] text-slate-400 font-mono mt-0.5">NSU ${item.nsu}${item.codigoBarras ? ' • Cód: ...' + item.codigoBarras.slice(-12) : ''}</div>
+                    </td>
+                    <td class="py-3 px-4 text-right whitespace-nowrap text-slate-600 font-mono text-xs sm:text-sm">
+                        ${formatCurrency(item.valorOriginal)}
+                    </td>
+                    <td class="py-3 px-4 text-right whitespace-nowrap font-mono">
+                        ${diffBadge}
+                    </td>
+                    <td class="py-3 px-4 text-right whitespace-nowrap font-bold text-slate-900 font-mono">
+                        ${formatCurrency(item.valor)}
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById('footerCount').textContent = filteredTransactions.length;
+            document.getElementById('footerOriginal').textContent = formatCurrency(totalOriginal);
+            
+            const netDiff = totalDesconto - totalJuros;
+            const footerDiffEl = document.getElementById('footerDiff');
+            if (netDiff > 0) {
+                footerDiffEl.textContent = `-${formatCurrency(netDiff)} (Desc.)`;
+                footerDiffEl.className = 'py-3.5 px-4 text-right text-xs font-bold font-mono text-emerald-700';
+            } else if (netDiff < 0) {
+                footerDiffEl.textContent = `+${formatCurrency(Math.abs(netDiff))} (Juros)`;
+                footerDiffEl.className = 'py-3.5 px-4 text-right text-xs font-bold font-mono text-amber-700';
+            } else {
+                footerDiffEl.textContent = 'R$ 0,00';
+                footerDiffEl.className = 'py-3.5 px-4 text-right text-xs font-bold font-mono text-slate-500';
+            }
+
+            document.getElementById('footerTotal').textContent = formatCurrency(totalFiltered);
+        }
+
+        /**
+         * Atualiza os cartões superiores de métricas
+         */
+        function updateKPIs() {
+            const totalSum = filteredTransactions.reduce((acc, item) => acc + item.valor, 0);
+            const totalOriginal = filteredTransactions.reduce((acc, item) => acc + item.valorOriginal, 0);
+            const totalDesconto = filteredTransactions.reduce((acc, item) => acc + item.desconto, 0);
+            const totalJuros = filteredTransactions.reduce((acc, item) => acc + item.juros, 0);
+            const uniqueCreditors = new Set(filteredTransactions.map(item => item.credor)).size;
+
+            document.getElementById('kpiCount').textContent = filteredTransactions.length;
+            document.getElementById('kpiOriginal').textContent = formatCurrency(totalOriginal);
+            document.getElementById('kpiDiffSummary').textContent = `Desc: ${formatCurrency(totalDesconto)} | Juros: ${formatCurrency(totalJuros)}`;
+            document.getElementById('kpiTotal').textContent = formatCurrency(totalSum);
+            document.getElementById('kpiCreditorsText').textContent = `${uniqueCreditors} credores distintos`;
+            
+            // Conferência: compara o rodapé do PDF ("Efetuados N R$ X") com o que foi extraído (todos os registros, sem filtro)
+            const footerEl = document.getElementById('kpiPdfFooter');
+            footerEl.classList.remove('text-emerald-700', 'text-rose-700', 'text-slate-700');
+            if (pdfFooterInfo) {
+                const extractedTotal = allTransactions.reduce((acc, item) => acc + item.valor, 0);
+                const sameCount = pdfFooterInfo.count === allTransactions.length;
+                const sameTotal = Math.abs(pdfFooterInfo.total - extractedTotal) < 0.01;
+                const ok = sameCount && sameTotal;
+                footerEl.textContent = `${ok ? '✔' : '⚠'} ${pdfFooterInfo.count} ops | ${formatCurrency(pdfFooterInfo.total)}`;
+                footerEl.title = ok
+                    ? 'Quantidade e valor batem com o rodapé do PDF'
+                    : `Divergência! Extraído: ${allTransactions.length} títulos / ${formatCurrency(extractedTotal)}`;
+                footerEl.classList.add(ok ? 'text-emerald-700' : 'text-rose-700');
+                document.getElementById('kpiCreditorsText').textContent = ok
+                    ? `Confere ✔ • ${uniqueCreditors} credores distintos`
+                    : `Extraído: ${allTransactions.length} / ${formatCurrency(extractedTotal)}`;
+            } else {
+                footerEl.textContent = `${allTransactions.length} títulos lidos`;
+                footerEl.title = 'Rodapé "Efetuados" não encontrado no PDF';
+                footerEl.classList.add('text-slate-700');
+            }
+        }
+
+        /**
+         * Renderiza o resumo agrupado por credor
+         */
+        function renderCreditorSummary() {
+            const grid = document.getElementById('creditorSummaryGrid');
+            grid.innerHTML = '';
+
+            const grouped = {};
+            filteredTransactions.forEach(item => {
+                if (!grouped[item.credor]) {
+                    grouped[item.credor] = { count: 0, total: 0 };
+                }
+                grouped[item.credor].count += 1;
+                grouped[item.credor].total += item.valor;
+            });
+
+            const sortedCreditors = Object.entries(grouped).sort((a, b) => b[1].total - a[1].total);
+
+            sortedCreditors.forEach(([credor, stats]) => {
+                const card = document.createElement('div');
+                card.className = 'p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-3 hover:border-blue-300 transition-colors cursor-pointer';
+                card.onclick = () => {
+                    creditorFilter.value = creditorFilter.value === credor ? '' : credor;
+                    applyFilters();
+                };
+                card.innerHTML = `
+                    <div class="overflow-hidden">
+                        <p class="text-xs font-bold text-slate-800 truncate" title="${escapeHTML(credor)}">${escapeHTML(credor)}</p>
+                        <p class="text-[11px] text-slate-500">${stats.count} ${stats.count === 1 ? 'pagamento' : 'pagamentos'}</p>
+                    </div>
+                    <div class="text-right whitespace-nowrap">
+                        <span class="text-sm font-bold text-blue-800 font-mono">${formatCurrency(stats.total)}</span>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        /**
+         * Exporta os dados filtrados para arquivo Excel (.xlsx)
+         */
+        function exportExcel() {
+            if (filteredTransactions.length === 0) return;
+
+            const worksheetData = filteredTransactions.map(item => ({
+                'Data de Pagamento': item.data,
+                'Credor / Favorecido': item.credor,
+                'Valor Original (R$)': item.valorOriginal,
+                'Desconto Obtido (R$)': item.desconto,
+                'Juros / Multa (R$)': item.juros,
+                'Valor Pago (R$)': item.valor,
+                'Tipo Operação': item.operacao,
+                'NSU': item.nsu,
+                'Linha Digitável / Código': item.codigoBarras
+            }));
+
+            const worksheet = XLSX.utils.json_to_sheet(worksheetData);
+            
+            // Ajustar largura das colunas
+            worksheet['!cols'] = [
+                { wch: 18 },
+                { wch: 42 },
+                { wch: 18 },
+                { wch: 18 },
+                { wch: 18 },
+                { wch: 18 },
+                { wch: 18 },
+                { wch: 15 },
+                { wch: 50 }
+            ];
+
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, 'Titulos_Pagos_Banrisul');
+            
+            const today = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(workbook, `Pagamentos_Banrisul_${today}.xlsx`);
+            showToast('Planilha Excel (.xlsx) baixada com sucesso!', 'success');
+        }
+
+        /**
+         * Exporta os dados filtrados para um relatório PDF formatado e limpo
+         */
+        function exportPDF() {
+            if (filteredTransactions.length === 0) return;
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+            // Cabeçalho Institucional do Relatório
+            doc.setFillColor(30, 58, 138); // Azul escuro (blue-900)
+            doc.rect(0, 0, 210, 26, 'F');
+
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(14);
+            doc.text('Relatório de Títulos Pagos - Banrisul Office Banking', 14, 12);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            const nowStr = new Date().toLocaleString('pt-BR');
+            const filterNote = [];
+            if (dateFilter.value) filterNote.push(`Data: ${dateFilter.value}`);
+            if (creditorFilter.value) filterNote.push(`Credor: ${creditorFilter.value}`);
+            const subtitle = filterNote.length > 0 
+                ? `Gerado em ${nowStr} | Filtros: ${filterNote.join(' • ')}`
+                : `Gerado em ${nowStr} | Todos os registros (${filteredTransactions.length} títulos)`;
+            doc.text(subtitle, 14, 19);
+
+            // Cálculo dos totais filtrados
+            const totalOriginal = filteredTransactions.reduce((acc, item) => acc + item.valorOriginal, 0);
+            const totalDesconto = filteredTransactions.reduce((acc, item) => acc + item.desconto, 0);
+            const totalJuros = filteredTransactions.reduce((acc, item) => acc + item.juros, 0);
+            const totalPago = filteredTransactions.reduce((acc, item) => acc + item.valor, 0);
+
+            // Bloco de Resumo Financeiro
+            doc.setFillColor(248, 250, 252);
+            doc.setDrawColor(226, 232, 240);
+            doc.roundedRect(14, 31, 182, 16, 2, 2, 'FD');
+
+            doc.setFontSize(8);
+            doc.setTextColor(100, 116, 139);
+            doc.text('QTD. TÍTULOS', 18, 37);
+            doc.text('VALOR ORIGINAL', 52, 37);
+            doc.text('DESCONTOS', 95, 37);
+            doc.text('JUROS / MULTA', 132, 37);
+            doc.text('TOTAL PAGO', 168, 37);
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10);
+            doc.setTextColor(15, 23, 42);
+            doc.text(String(filteredTransactions.length), 18, 43);
+            doc.text(formatCurrency(totalOriginal), 52, 43);
+            
+            doc.setTextColor(4, 120, 87); // Verde esmeralda
+            doc.text(totalDesconto > 0 ? `-${formatCurrency(totalDesconto)}` : 'R$ 0,00', 95, 43);
+
+            doc.setTextColor(180, 83, 9); // Âmbar
+            doc.text(totalJuros > 0 ? `+${formatCurrency(totalJuros)}` : 'R$ 0,00', 132, 43);
+
+            doc.setTextColor(30, 58, 138); // Azul destaque
+            doc.text(formatCurrency(totalPago), 168, 43);
+
+            // Montagem das linhas da tabela
+            const tableBody = filteredTransactions.map((item, idx) => {
+                let diffText = '—';
+                if (item.desconto > 0) diffText = `-${formatCurrency(item.desconto)}`;
+                else if (item.juros > 0) diffText = `+${formatCurrency(item.juros)}`;
+
+                return [
+                    idx + 1,
+                    item.data,
+                    item.credor,
+                    item.nsu,
+                    formatCurrency(item.valorOriginal),
+                    diffText,
+                    formatCurrency(item.valor)
+                ];
+            });
+
+            doc.autoTable({
+                startY: 52,
+                head: [['#', 'Data', 'Credor / Favorecido', 'NSU', 'Original', 'Desc./Juros', 'Valor Pago']],
+                body: tableBody,
+                foot: [[
+                    '', '', 'TOTAIS DO RELATÓRIO', '',
+                    formatCurrency(totalOriginal),
+                    totalDesconto - totalJuros > 0 
+                        ? `-${formatCurrency(totalDesconto - totalJuros)}` 
+                        : (totalJuros - totalDesconto > 0 ? `+${formatCurrency(totalJuros - totalDesconto)}` : 'R$ 0,00'),
+                    formatCurrency(totalPago)
+                ]],
+                theme: 'striped',
+                styles: {
+                    fontSize: 7.5,
+                    cellPadding: 2.2,
+                    textColor: [30, 41, 59],
+                    overflow: 'linebreak'
+                },
+                headStyles: {
+                    fillColor: [30, 58, 138],
+                    textColor: [255, 255, 255],
+                    fontStyle: 'bold',
+                    halign: 'left'
+                },
+                footStyles: {
+                    fillColor: [241, 245, 249],
+                    textColor: [15, 23, 42],
+                    fontStyle: 'bold'
+                },
+                columnStyles: {
+                    0: { cellWidth: 9, halign: 'center' },
+                    1: { cellWidth: 20 },
+                    2: { cellWidth: 'auto' },
+                    3: { cellWidth: 22 },
+                    4: { cellWidth: 24, halign: 'right' },
+                    5: { cellWidth: 22, halign: 'right' },
+                    6: { cellWidth: 25, halign: 'right', fontStyle: 'bold' }
+                },
+                didParseCell: function(data) {
+                    // Alinha cabeçalhos numéricos à direita
+                    if ((data.section === 'head' || data.section === 'foot') && [4, 5, 6].includes(data.column.index)) {
+                        data.cell.styles.halign = 'right';
+                    }
+                    // Colore descontos em verde e juros em âmbar
+                    if (data.section === 'body' && data.column.index === 5) {
+                        const val = String(data.cell.raw);
+                        if (val.startsWith('-')) data.cell.styles.textColor = [4, 120, 87];
+                        else if (val.startsWith('+')) data.cell.styles.textColor = [180, 83, 9];
+                    }
+                },
+                didDrawPage: function(data) {
+                    const pageCount = doc.internal.getNumberOfPages();
+                    doc.setFontSize(8);
+                    doc.setTextColor(148, 163, 184);
+                    doc.text(
+                        `Página ${data.pageNumber} de ${pageCount}`,
+                        doc.internal.pageSize.getWidth() - 14,
+                        doc.internal.pageSize.getHeight() - 8,
+                        { align: 'right' }
+                    );
+                }
+            });
+
+            const today = new Date().toISOString().slice(0, 10);
+            doc.save(`Relatorio_Pagamentos_Banrisul_${today}.pdf`);
+            showToast('Relatório PDF gerado e baixado com sucesso!', 'success');
+        }
+
+        /**
+         * Exporta os dados filtrados para CSV (padrão brasileiro com ponto e vírgula)
+         */
+        function exportCSV() {
+            if (filteredTransactions.length === 0) return;
+
+            const headers = ['Data Pagamento', 'Credor', 'Valor Original', 'Desconto', 'Juros/Multa', 'Valor Pago', 'Operacao', 'NSU', 'Codigo Barras'];
+            const rows = filteredTransactions.map(item => [
+                item.data,
+                `"${item.credor.replace(/"/g, '""')}"`,
+                item.valorOriginal.toFixed(2).replace('.', ','),
+                item.desconto.toFixed(2).replace('.', ','),
+                item.juros.toFixed(2).replace('.', ','),
+                item.valor.toFixed(2).replace('.', ','),
+                item.operacao,
+                item.nsu,
+                `"${item.codigoBarras}"`
+            ]);
+
+            // BOM UTF-8 (﻿) garante acentuação correta ao abrir no Excel
+            const csvContent = '﻿' + [headers.join(';'), ...rows.map(e => e.join(';'))].join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', `Pagamentos_Banrisul_${new Date().toISOString().slice(0, 10)}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            
+            showToast('Arquivo CSV exportado com sucesso!', 'success');
+        }
+
+        /**
+         * Copia a tabela para a área de transferência (pronto para Ctrl+V no Excel/Sheets)
+         */
+        function copyToClipboard() {
+            if (filteredTransactions.length === 0) return;
+
+            const lines = ['Data Pagamento\tCredor\tValor Original\tDesconto\tJuros\tValor Pago'];
+            filteredTransactions.forEach(item => {
+                lines.push([
+                    item.data,
+                    item.credor,
+                    item.valorOriginal.toFixed(2).replace('.', ','),
+                    item.desconto.toFixed(2).replace('.', ','),
+                    item.juros.toFixed(2).replace('.', ','),
+                    item.valor.toFixed(2).replace('.', ',')
+                ].join('\t'));
+            });
+
+            const text = lines.join('\n');
+            const okMsg = 'Dados copiados! Agora você pode colar (Ctrl+V) diretamente no Excel ou Google Planilhas.';
+
+            const fallbackCopy = () => {
+                const textArea = document.createElement('textarea');
+                textArea.value = text;
+                document.body.appendChild(textArea);
+                textArea.select();
+                try {
+                    document.execCommand('copy');
+                    showToast(okMsg, 'success');
+                } catch (err) {
+                    showToast('Não foi possível copiar automaticamente.', 'error');
+                }
+                document.body.removeChild(textArea);
+            };
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(() => showToast(okMsg, 'success')).catch(fallbackCopy);
+            } else {
+                fallbackCopy();
+            }
+        }
+
+        /**
+         * Limpa todos os dados carregados
+         */
+        function clearData() {
+            allTransactions = [];
+            filteredTransactions = [];
+            pdfFooterInfo = null;
+            fileFooters = {};
+            sortConfig = { key: null, direction: 'asc' };
+            searchInput.value = '';
+            dateFilter.innerHTML = '<option value="">Todas as datas</option>';
+            creditorFilter.innerHTML = '<option value="">Todos os credores</option>';
+            resultsContainer.classList.add('hidden');
+            hideToast();
+        }
+
+        // Utilitários
+        // Converte "dd/mm/aaaa" em número comparável; datas inválidas ("Data n/d") vão para o fim
+        function dateKey(str) {
+            const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(str || '');
+            return m ? Number(m[3] + m[2] + m[1]) : 99999999;
+        }
+
+        function formatCurrency(value) {
+            return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        }
+
+        function escapeHTML(str) {
+            return str.replace(/[&<>'"]/g, tag => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                "'": '&#39;',
+                '"': '&quot;'
+            }[tag]));
+        }
+    </script>
+</body>
+</html>
